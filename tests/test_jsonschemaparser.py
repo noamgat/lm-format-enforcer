@@ -865,3 +865,27 @@ def test_additional_properties_schema_object():
     _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
     _test_json_schema_parsing_with_string('{"a": "string_value"}', schema, False)
 
+
+def test_object_trailing_comma_rejected():
+    """Issue #61: trailing comma after an object property must be rejected."""
+    class OptionalFieldsModel(BaseModel):
+        name: str = ""
+        age: float = 0.0
+        tags: List[str] = []
+
+    optional_schema = OptionalFieldsModel.model_json_schema()
+    _test_json_schema_parsing_with_string('{"name": "Michael Jordan", "age": 56}', optional_schema, True)
+    _test_json_schema_parsing_with_string('{"name": "Michael Jordan", "age": 56, }', optional_schema, False)
+    _test_json_schema_parsing_with_string('{"name": "Michael Jordan", "tags": ["a"],}', optional_schema, False)
+
+    class MixedRequiredModel(BaseModel):
+        req: int
+        opt: Optional[str] = None
+
+    mixed_schema = MixedRequiredModel.model_json_schema()
+    _test_json_schema_parsing_with_string('{"req": 1, }', mixed_schema, False)
+    _test_json_schema_parsing_with_string('{"req": 1, "opt": "ok"}', mixed_schema, True)
+
+    dict_schema = {"type": "object"}
+    _test_json_schema_parsing_with_string('{"a": 1, }', dict_schema, False)
+    _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', dict_schema, True)
