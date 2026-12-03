@@ -275,6 +275,7 @@ def get_parser(
 class ObjectParsingStage(enum.Enum):
     START_OBJECT = "StartObject"
     PARSING_KEY_OR_END = "ParsingKey"
+    PARSING_KEY = "ParsingNextKey"
     PARSING_KEY_VALUE_SEPARATOR = "ParsingKeyValueSeparator"
     PARSING_VALUE = "ParsingValue"
     PARSING_SEPARATOR_OR_END = "ParsingSeparatorOrEnd"
@@ -316,8 +317,8 @@ class ObjectParsingState(BaseParsingState):
             and new_character == "{"
         ):
             self.current_stage = ObjectParsingStage.PARSING_KEY_OR_END
-        elif self.current_stage == ObjectParsingStage.PARSING_KEY_OR_END:
-            if new_character == "}":
+        elif self.current_stage in (ObjectParsingStage.PARSING_KEY_OR_END, ObjectParsingStage.PARSING_KEY):
+            if new_character == "}" and self.current_stage == ObjectParsingStage.PARSING_KEY_OR_END:
                 self.current_stage = ObjectParsingStage.END_OBJECT
             if new_character == '"':
                 possible_keys = None
@@ -362,12 +363,12 @@ class ObjectParsingState(BaseParsingState):
             if new_character == '"':
                 self.current_stage = ObjectParsingStage.PARSING_SEPARATOR_OR_END
             elif new_character == ",":
-                self.current_stage = ObjectParsingStage.PARSING_KEY_OR_END
+                self.current_stage = ObjectParsingStage.PARSING_KEY
             elif new_character == "}":
                 self.current_stage = ObjectParsingStage.END_OBJECT
         elif self.current_stage == ObjectParsingStage.PARSING_SEPARATOR_OR_END:
             if new_character == ",":
-                self.current_stage = ObjectParsingStage.PARSING_KEY_OR_END
+                self.current_stage = ObjectParsingStage.PARSING_KEY
             elif new_character == "}":
                 self.current_stage = ObjectParsingStage.END_OBJECT
         return self
@@ -390,6 +391,9 @@ class ObjectParsingState(BaseParsingState):
         elif self.current_stage == ObjectParsingStage.PARSING_KEY_OR_END:
             if can_end:
                 possible_characters.append('}')
+            if can_parse_key:
+                possible_characters.append('"')
+        elif self.current_stage == ObjectParsingStage.PARSING_KEY:
             if can_parse_key:
                 possible_characters.append('"')
         elif self.current_stage == ObjectParsingStage.PARSING_KEY_VALUE_SEPARATOR:
