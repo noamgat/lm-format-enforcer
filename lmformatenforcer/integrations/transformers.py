@@ -30,32 +30,6 @@ class LogitsSaverWarper(LogitsProcessor):
             self.analyzer.report_raw_logits(single_batch_inputs, single_batch_scores)
         return scores
     
-class LogitsSaverManager:
-    warper: LogitsSaverWarper
-
-    def __init__(self, model: AutoModelForCausalLM, analyzer: FormatEnforcerAnalyzer):
-        self.model = model
-        self.warper = None
-        self.old_warper = None
-        self.analyzer = analyzer
-
-    def replace_logits_warper(self, filter_func = None):
-        self.old_warper = self.model._get_logits_warper
-
-        def new_logits_warper(generation_config):
-            warpers = self.old_warper(generation_config)
-            self.warper = LogitsSaverWarper(self.analyzer)
-            warpers.insert(0, self.warper)
-            if filter_func is not None:
-                processor = PrefixConstrainedLogitsProcessor(filter_func, 1)
-                warpers.insert(1, processor)
-            return warpers
-        self.model._get_logits_warper = new_logits_warper
-
-    def unreplace_logits_warper(self):
-        self.model._get_logits_warper = self.old_warper
-
-
 def _build_regular_tokens_list(tokenizer: PreTrainedTokenizerBase, vocab_size: int) -> List[Tuple[int, str, bool]]:
     token_0 = tokenizer.encode("0")[-1]
     regular_tokens = []
@@ -122,20 +96,14 @@ def generate_enforced(model: AutoModelForCausalLM,
     return_dict_in_generate = kwargs.get('return_dict_in_generate', False)
     output_scores = kwargs.get('output_scores', None)
 
-    # We do some internals hacking in order to extract the data needed for diagnostics. If we weren't asked for them,
-    # we are better off simply using prefix_allowed_tokens_fn parameter.
     should_run_in_advanced_mode = return_dict_in_generate and output_scores and support_diagnostics
 
     if should_run_in_advanced_mode:
         analyzer = FormatEnforcerAnalyzer(transformers_filter_allowed_tokens.token_enforcer)
-        logits_saver = LogitsSaverManager(model, analyzer)
-        logits_saver.replace_logits_warper(transformers_filter_allowed_tokens)
-        generate_kwargs = kwargs
-        
-        try:
-            output = model.generate(**generate_kwargs)
-        finally:
-            logits_saver.unreplace_logits_warper()
+        processors = list(kwargs.pop('logits_processor', None) or [])
+        processors.append(LogitsSaverWarper(analyzer))
+        processors.append(PrefixConstrainedLogitsProcessor(transformers_filter_allowed_tokens, 1))
+        output = model.generate(**kwargs, logits_processor=processors)
 
         df_dict = analyzer.generate_report_dict(output['sequences'][0].tolist())
         output.enforced_scores = df_dict
