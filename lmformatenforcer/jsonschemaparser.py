@@ -21,7 +21,10 @@ class JsonSchemaParser(CharacterLevelParser):
         # to which parser's stack to add.
         active_parser: "JsonSchemaParser"
         alphabet_without_quotes: str
-        regex_parser_cache: Dict[str, RegexParser] = {}
+        regex_parser_cache: Dict[str, RegexParser]
+
+        def __init__(self):
+            self.regex_parser_cache = {}
 
     object_stack: List[CharacterLevelParser]
     context: _Context
