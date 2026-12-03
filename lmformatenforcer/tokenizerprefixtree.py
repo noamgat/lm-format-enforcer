@@ -14,10 +14,11 @@ class JsonFreetextTokenCache:
     """
     JSON string can contain almost any unicode character, so creating a list of allowed tokens is very expensive.
     The list can be cached, but JSON Schema also allows 'minLength' and 'maxLength' constraint on the string,
-    that make some tokens illegal depending on how long the generated string is already. This class precalculates
-    a separate allowlist for all possible constraint states up to maximum token length (16 in Llama, for example).
-    After deduplication, this results in about ~75 lists for the Llama tokenizer.
+    that make some tokens illegal depending on how long the generated string is already. The cache retains the most recently used
+    allowlists so that the number of retained lists stays bounded even for tokenizers with long tokens.
     """
+    _MAX_CACHED_ALLOWLISTS = 128
+
     class _StringLengthTokenCache:
         """This is an internal data structure, that given a list of string+token pairs,
         can quickly return all token ids of strings between certain lengths"""
@@ -50,12 +51,18 @@ class JsonFreetextTokenCache:
 
     def __init__(self, use_bitmask: bool, vocab_size: int) -> None:
         self.token_num_to_str: Dict[int, str] = {}
-        self.allowlist_cache: Dict[Tuple[int, int], TokenList] = {}
+        self.allowlist_cache: "OrderedDict[Tuple[int, int], TokenList]" = OrderedDict()
         self.max_token_len = 0
         self.regular_tokens_length_cache = JsonFreetextTokenCache._StringLengthTokenCache()
         self.quote_tokens_length_cache = JsonFreetextTokenCache._StringLengthTokenCache()
         self.use_bitmask = use_bitmask
         self.vocab_size = vocab_size
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if not isinstance(self.allowlist_cache, OrderedDict):
+            # Tokenizers pickled with the old unbounded dict can rebuild allowlists from the length indexes.
+            self.allowlist_cache = OrderedDict()
 
     def add_token(self, token_str: str, token_int: int):
         assert not self.allowlist_cache, "Cannot add more tokens after allowlists were precalculated"
@@ -83,21 +90,27 @@ class JsonFreetextTokenCache:
         2. if a token ends with a quote, it's at least `min_remaining` chars long (excluding the quote).
         """
         cache_key = (min_remaining, max_len)
-        if cache_key not in self.allowlist_cache:
-            tokens_with_quote = self.quote_tokens_length_cache.get_indices_between_length(min_remaining + 1, max_len + 1)
-            tokens_without_quote = self.regular_tokens_length_cache.get_indices_between_length(-1, max_len)
-            combined = tokens_with_quote + tokens_without_quote
-            new_tokenlist = TokenList(self.use_bitmask, self.vocab_size)
-            # TODO: This causes some heavy computations in first uses in use_bitmask=True case,
-            # bitmask support can be added to get_indices_between_length() to be faster.
-            new_tokenlist.extend(combined)
-            self.allowlist_cache[cache_key] = new_tokenlist
-        return self.allowlist_cache[cache_key]
+        try:
+            self.allowlist_cache.move_to_end(cache_key)
+            return self.allowlist_cache[cache_key]
+        except KeyError:
+            pass
+
+        tokens_with_quote = self.quote_tokens_length_cache.get_indices_between_length(min_remaining + 1, max_len + 1)
+        tokens_without_quote = self.regular_tokens_length_cache.get_indices_between_length(-1, max_len)
+        combined = tokens_with_quote + tokens_without_quote
+        new_tokenlist = TokenList(self.use_bitmask, self.vocab_size)
+        # TODO: This causes some heavy computations in first uses in use_bitmask=True case,
+        # bitmask support can be added to get_indices_between_length() to be faster.
+        new_tokenlist.extend(combined)
+        self.allowlist_cache[cache_key] = new_tokenlist
+        if len(self.allowlist_cache) > self._MAX_CACHED_ALLOWLISTS:
+            self.allowlist_cache.popitem(last=False)
+        return new_tokenlist
 
     def freeze(self) -> None:
         """
-        Precalculate token allowlists for all valid combinations of `min_remaining` and `max_len`
-        based on the tokens that were added with `add_token()`.
+        Index the tokens by length for subsequent allowlist lookups.
         """
         all_tokens: List[Tuple[str, int]] = list((s, n) for n,s in self.token_num_to_str.items())
         assert all_tokens, "Cannot precalculate allowlists for an empty token list"

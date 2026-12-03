@@ -1,3 +1,6 @@
+import pickle
+
+import pytest
 
 from lmformatenforcer.tokenizerprefixtree import JsonFreetextTokenCache
 
@@ -39,3 +42,37 @@ def test_json_freetext_cache():
     _assert_allowed_tokens(0, test_length + 1, len(token_to_str))
     num_nonquote_tokens = (test_length - 1) * num_letters
     _assert_allowed_tokens(test_length + 1, test_length + 1, num_nonquote_tokens)
+
+
+@pytest.mark.parametrize("use_bitmask", [False, True])
+def test_freetext_cache_evicts_least_recent_allowlist(monkeypatch, use_bitmask):
+    if use_bitmask:
+        pytest.importorskip("torch")
+    cache = JsonFreetextTokenCache(use_bitmask, 64)
+    monkeypatch.setattr(cache, "_MAX_CACHED_ALLOWLISTS", 2, raising=False)
+    for token_id, token in [(2, 'a'), (33, '"'), (34, 'a"'), (40, 'bb')]:
+        cache.add_token(token, token_id)
+    cache.freeze()
+
+    first = cache.lookup_allowed_tokens(0, 1)
+    second = cache.lookup_allowed_tokens(1, 2)
+    assert cache.lookup_allowed_tokens(0, 1) is first
+    cache.lookup_allowed_tokens(2, 2)
+    assert cache.lookup_allowed_tokens(0, 1) is first
+
+    rebuilt = cache.lookup_allowed_tokens(1, 2)
+    assert rebuilt is not second
+    assert [i for i in range(64) if rebuilt.is_token_allowed(i)] == [2, 34, 40]
+
+
+def test_load_previous_freetext_cache():
+    cache = JsonFreetextTokenCache(False, 4)
+    cache.add_token('x', 1)
+    cache.add_token('"', 2)
+    cache.freeze()
+    expected = cache.lookup_allowed_tokens(0, 1).allowed_tokens
+    cache.allowlist_cache = dict(cache.allowlist_cache)
+
+    restored = pickle.loads(pickle.dumps(cache))
+    assert restored.lookup_allowed_tokens(0, 1).allowed_tokens == expected
+    assert restored.lookup_allowed_tokens(1, 1).allowed_tokens == [1]
