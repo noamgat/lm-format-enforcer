@@ -1,5 +1,6 @@
 from copy import deepcopy
 import enum
+import json
 import sys
 from typing import Dict, Hashable, List, Optional, Union, cast
 
@@ -189,6 +190,8 @@ def get_parser(
     if value_schema.extras and 'const' in value_schema.extras:
         allowed_value = value_schema.extras['const']
         is_string = type(allowed_value) == str
+        if allowed_value is None or isinstance(allowed_value, (bool, int, float)):
+            allowed_value = json.dumps(allowed_value)
         return StringParsingState(parsing_state, 
                                   [allowed_value], 
                                   require_opening_quote=is_string, 
@@ -235,7 +238,7 @@ def get_parser(
         elif is_numeric:
             return StringParsingState(
                 parsing_state,
-                [str(i) for i in value_schema.enum],
+                [json.dumps(i) for i in value_schema.enum],
                 require_opening_quote=False,
                 require_closing_quote=False,
             )
@@ -488,7 +491,7 @@ class NumberParsingState(PrimitiveParsingState):
             allowed_characters = "." + WHITESPACE_CHARACTERS
         if self.parsed_string and self.parsed_string[-1] in "eE":
             allowed_characters += "-+"
-        if self.seen_digit and not self.seen_exponent:
+        if self.seen_digit and not self.seen_exponent and self.parsed_string[-1].isdigit():
             allowed_characters += "eE"
         if self.allow_floating_point and not self.seen_decimal_point and self.seen_digit and not self.seen_exponent:
             allowed_characters += "."
@@ -672,6 +675,11 @@ class ListParsingState(PrimitiveParsingState):
         self = cast(ListParsingState, super().add_character(new_character))
         if new_character == "[":
             self.seen_list_opener = True
+            if self.max_items == 0:
+                # No item may ever start in a zero-length array. Keep this
+                # state on top of the stack instead of pushing an item parser,
+                # so only whitespace and the closing bracket remain allowed.
+                return self
             item_parser = get_parser(self.root, self._get_item_schema(self.num_items_started))
             self.num_items_started += 1
             requires_items = self.min_items is not None and self.min_items > 0
