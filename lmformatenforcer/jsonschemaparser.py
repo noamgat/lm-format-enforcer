@@ -488,21 +488,64 @@ class NumberParsingState(PrimitiveParsingState):
         if self.parsed_string and len(self.parsed_string) == 1 and self.parsed_string[0] == "0":
             allowed_characters = WHITESPACE_CHARACTERS
         if self.parsed_string and len(self.parsed_string) == 2 and self.parsed_string == "-0":
-            allowed_characters = "." + WHITESPACE_CHARACTERS
+            allowed_characters = WHITESPACE_CHARACTERS
         if self.parsed_string and self.parsed_string[-1] in "eE":
             allowed_characters += "-+"
         if self.seen_digit and not self.seen_exponent and self.parsed_string[-1].isdigit():
             allowed_characters += "eE"
-        if self.allow_floating_point and not self.seen_decimal_point and self.seen_digit and not self.seen_exponent:
+        if not self.seen_decimal_point and self.seen_digit and not self.seen_exponent:
             allowed_characters += "."
-        if self.parsed_string and self.parsed_string[-1].isdigit():
+        if self.parsed_string and self.parsed_string[-1].isdigit() and (self.allow_floating_point or self._is_integer()):
             allowed_characters += WHITESPACE_CHARACTERS
+        if not self.allow_floating_point and self.seen_exponent:
+            mantissa, _, exponent = self.parsed_string.lower().partition("e")
+            required_exponent = self._required_integer_exponent(mantissa)
+            if required_exponent is not None:
+                if not exponent and required_exponent > 0:
+                    # A fractional mantissa cannot become integral with a negative exponent.
+                    allowed_characters = allowed_characters.replace("-", "")
+                elif exponent.startswith("-"):
+                    allowed_characters = "".join(
+                        c for c in allowed_characters
+                        if not c.isdigit() or self._exponent_within_limit(exponent[1:] + c, -required_exponent)
+                    )
         return allowed_characters
+
+    @staticmethod
+    def _required_integer_exponent(mantissa: str) -> Optional[int]:
+        # Multiplication by 10**exponent makes the mantissa integral when the
+        # exponent covers its fractional digits after removing trailing zeros.
+        integer, _, fraction = mantissa.lstrip("-").partition(".")
+        digits = integer + fraction
+        significant_digits = digits.rstrip("0")
+        if not significant_digits:
+            return None  # Zero remains integral with any exponent.
+        return len(fraction) - (len(digits) - len(significant_digits))
+
+    @staticmethod
+    def _exponent_within_limit(digits: str, limit: int) -> bool:
+        # Compare decimal strings to avoid float rounding, exponent overflow,
+        # and Python's integer conversion limit for long runs of digits.
+        digits = digits.lstrip("0") or "0"
+        bound = str(limit)
+        return len(digits) < len(bound) or (len(digits) == len(bound) and digits <= bound)
+
+    def _is_integer(self) -> bool:
+        mantissa, separator, exponent = self.parsed_string.strip().lower().partition("e")
+        required_exponent = self._required_integer_exponent(mantissa)
+        if required_exponent is None:
+            return True
+        if not separator:
+            return required_exponent <= 0
+        if exponent.startswith("-"):
+            return required_exponent <= 0 and self._exponent_within_limit(exponent[1:], -required_exponent)
+        return required_exponent <= 0 or not self._exponent_within_limit(exponent.lstrip("+"), required_exponent - 1)
 
     def can_end(self) -> bool:
         if self.seen_exponent and self.parsed_string[-1] in "eE+-":
             return False
-        return bool(self.parsed_string) and (self.parsed_string[-1].isdigit() or self.seen_whitespace_after_digits)
+        syntactically_complete = bool(self.parsed_string) and (self.parsed_string[-1].isdigit() or self.seen_whitespace_after_digits)
+        return syntactically_complete and (self.allow_floating_point or self._is_integer())
 
 
 class StringParsingState(PrimitiveParsingState):
