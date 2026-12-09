@@ -75,7 +75,10 @@ class RegexParser(CharacterLevelParser):
     def _update_alphabet(self, new_alphabet: str):
         if self.context:
             not_anything_else_characters = set([c for c in self.context.pattern.alphabet.keys() if c != anything_else])
-            self.context.anything_else_characters = "".join([c for c in new_alphabet if c not in not_anything_else_characters])    
+            self.context.anything_else_characters = "".join([c for c in new_alphabet if c not in not_anything_else_characters])
+            # The cached allowed characters were computed from the previous
+            # alphabet's anything-else characters, so they are stale now.
+            self.context.state_character_cache = {}
     
     @CharacterLevelParser.config.setter
     def config(self, new_config: CharacterLevelParserConfig):
