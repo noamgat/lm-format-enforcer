@@ -543,6 +543,15 @@ class StringParsingState(PrimitiveParsingState):
         if self.pattern and self.pattern.endswith("$"):
             self.pattern = self.pattern[:-1]
         self.regex_parser = regex_parser
+        # Quoted allowed strings (enum / const values and object keys) are matched against their
+        # JSON-escaped spelling, so that values containing quotes, backslashes or control characters
+        # are emitted as valid JSON. parsed_string holds the escaped spelling until the closing quote.
+        self.escaped_allowed_strings: Optional[Dict[str, str]] = None
+        if self.allowed_strings and self.require_closing_quote:
+            self.escaped_allowed_strings = {
+                json.dumps(allowed_string, ensure_ascii=False)[1:-1]: allowed_string
+                for allowed_string in self.allowed_strings
+            }
         if self.pattern and not regex_parser:
             if self.pattern not in self.root.context.regex_parser_cache:
                 self.root.context.regex_parser_cache[self.pattern] = RegexParser(self.pattern, self.root.config)
@@ -573,9 +582,17 @@ class StringParsingState(PrimitiveParsingState):
             if not self.seen_opening_quote:
                 self.seen_opening_quote = True
                 self.parsed_string = ""
+            elif self.escaped_allowed_strings is not None and _ends_with_escaping_backslash(self.parsed_string[:-1]):
+                pass  # An escaped quote inside an allowed string, not the closing quote
             else:
                 self.seen_closing_quote = True
                 self.parsed_string = self.parsed_string[:-1]
+                if self.escaped_allowed_strings is not None:
+                    self.parsed_string = self.escaped_allowed_strings.get(self.parsed_string, self.parsed_string)
+            return self
+        if self.escaped_allowed_strings is not None:
+            # The allowed strings already dictate the escape sequences, no escaping parser is needed
+            return self
         if self.regex_parser and new_character != '"' and self.seen_opening_quote and not self.seen_closing_quote:
             self.regex_parser = self.regex_parser.add_character(new_character)
         if new_character == BACKSLASH:
@@ -601,14 +618,15 @@ class StringParsingState(PrimitiveParsingState):
                 regex_chars += '"'
             return regex_chars
         if self.allowed_strings:
+            candidate_strings = self.escaped_allowed_strings if self.escaped_allowed_strings is not None else self.allowed_strings
             allowed_continuations = [
                 s[len(self.parsed_string) :]
-                for s in self.allowed_strings
+                for s in candidate_strings
                 if s.startswith(self.parsed_string)
             ]
             allowed_next_characters = [allowed_continuation[0] for allowed_continuation in allowed_continuations if len(allowed_continuation) > 0]
             allowed_next_characters = list(set(allowed_next_characters))
-            if self.parsed_string in self.allowed_strings and self.require_closing_quote:
+            if self.parsed_string in candidate_strings and self.require_closing_quote:
                 allowed_next_characters.append('"')
             if (not self.parsed_string) and (not self.seen_opening_quote or not self.require_opening_quote):
                 allowed_next_characters.extend(WHITESPACE_CHARACTERS)
@@ -628,6 +646,12 @@ class StringParsingState(PrimitiveParsingState):
                 return self.parsed_string in self.allowed_strings
             else:
                 return bool(self.parsed_string)
+
+
+def _ends_with_escaping_backslash(escaped_string: str) -> bool:
+    """Whether the JSON string contents end with a backslash that escapes the next character."""
+    num_trailing_backslashes = len(escaped_string) - len(escaped_string.rstrip(BACKSLASH))
+    return num_trailing_backslashes % 2 == 1
 
 
 class ListParsingState(PrimitiveParsingState):
