@@ -894,3 +894,28 @@ def test_additional_properties_schema_object():
     _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
     _test_json_schema_parsing_with_string('{"a": "string_value"}', schema, False)
 
+
+
+def test_string_enum_values_requiring_json_escapes():
+    enum_values = ['say "hi"', 'C:\\temp', 'line\nbreak']
+    schema = {
+        "type": "object",
+        "properties": {"value": {"type": "string", "enum": enum_values}},
+        "required": ["value"],
+    }
+    for enum_value in enum_values:
+        _test_json_schema_parsing_with_string(json.dumps({"value": enum_value}), schema, True)
+    # A string that stops at the first (escaped) quote is not one of the enum values
+    _test_json_schema_parsing_with_string('{"value": "say "}', schema, False)
+    # A raw control character is not valid JSON
+    _test_json_schema_parsing_with_string('{"value": "line\nbreak"}', schema, False)
+
+
+def test_string_const_and_property_name_requiring_json_escapes():
+    schema = {
+        "type": "object",
+        "properties": {'quoted "key"': {"const": 'a "quoted" value'}},
+        "required": ['quoted "key"'],
+    }
+    _test_json_schema_parsing_with_string(json.dumps({'quoted "key"': 'a "quoted" value'}), schema, True)
+    _test_json_schema_parsing_with_string('{"quoted ": "a "}', schema, False)
