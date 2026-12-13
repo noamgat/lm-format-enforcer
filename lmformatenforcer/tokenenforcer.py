@@ -25,7 +25,7 @@ class TokenEnforcerTokenizerData:
         :param decoder: A function that decodes a list of token ids into a string.
         :param eos_token_id: The token id(s) of the end-of-string token(s).
         """
-        filtered_regular_tokens = [token_tuple for token_tuple in regular_tokens if token_tuple[0] <= vocab_size]
+        filtered_regular_tokens = [token_tuple for token_tuple in regular_tokens if 0 <= token_tuple[0] < vocab_size]
         self.regular_tokens = filtered_regular_tokens
         self.tokenizer_tree = TokenizerPrefixTree(self.regular_tokens, use_bitmask, vocab_size)
         self.decoder = decoder
