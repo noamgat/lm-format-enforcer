@@ -44,6 +44,7 @@ class JsonSchemaParser(CharacterLevelParser):
             self.context = JsonSchemaParser._Context()
             json_schema = json_schema or _ANY_JSON_SCHEMA_DICT
             self.context.model_class = JsonSchemaObject(**json_schema)
+            _validate_schema_patterns(self.context.model_class)
             self.context.active_parser = self
             self.context.alphabet_without_quotes = self.config.alphabet.replace('"', '')
         
@@ -160,6 +161,54 @@ class BaseParsingState(CharacterLevelParser):
         self.root = root
 
 
+def _validate_pattern_length(
+    pattern: Optional[str], min_length: Optional[int], max_length: Optional[int]
+) -> None:
+    if pattern and (min_length or max_length is not None):
+        raise LMFormatEnforcerException(
+            "String schema contains both a pattern and a min/max length, which is not currently supported"
+        )
+
+
+def _validate_schema_patterns(root: JsonSchemaObject) -> None:
+    """Check string constraints before creating any lazy child parsers."""
+    definitions = root.extras.get('definitions', root.extras.get('$defs', {}))
+    visited_definitions = set()
+    pending: List[Union[JsonSchemaObject, List[JsonSchemaObject], bool, None]] = [root]
+    while pending:
+        schema = pending.pop()
+        if not isinstance(schema, JsonSchemaObject):
+            continue
+        if schema.anyOf:
+            pending.extend(schema.anyOf)
+        elif schema.allOf:
+            pending.append(_merge_all_of_schemas(deepcopy(schema.allOf)))
+        elif 'const' in schema.extras:
+            continue
+        elif schema.type == 'string':
+            _validate_pattern_length(schema.pattern, schema.minLength, schema.maxLength)
+        elif schema.oneOf:
+            for option in schema.oneOf:
+                merged_schema = _merge_object_schemas(schema, deepcopy(option))
+                pending.extend(_object_value_schemas(merged_schema))
+        elif schema.type == 'object':
+            pending.extend(_object_value_schemas(schema))
+        elif schema.type is None and schema.ref:
+            # Use the same definition lookup as get_parser and visit recursive definitions once.
+            name = schema.ref.split('/')[-1]
+            if name in definitions and name not in visited_definitions:
+                visited_definitions.add(name)
+                pending.append(JsonSchemaObject(**definitions[name]))
+        elif schema.type == 'array' and schema.maxItems != 0:
+            pending.append(schema.items)
+
+
+def _object_value_schemas(schema: JsonSchemaObject):
+    if schema.properties is None:
+        return (schema.additionalProperties,)
+    return schema.properties.values()
+
+
 def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSchemaObject) -> JsonSchemaObject:
     base_schema_properties = base_schema.properties or {}
     for property_name, property_value in base_schema_properties.items():
@@ -173,6 +222,13 @@ def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSche
     return option_schema
 
 
+def _merge_all_of_schemas(schemas: List[JsonSchemaObject]) -> JsonSchemaObject:
+    merged_schema = schemas[0]
+    for schema in schemas[1:]:
+        merged_schema = _merge_object_schemas(merged_schema, schema)
+    return merged_schema
+
+
 def get_parser(
     parsing_state: JsonSchemaParser,
     value_schema: JsonSchemaObject
@@ -183,10 +239,7 @@ def get_parser(
         parsers = [get_parser(parsing_state, schema) for schema in value_schema.anyOf]
         return UnionParser(parsers)
     if value_schema.allOf:
-        merged_schema = value_schema.allOf[0]
-        for schema in value_schema.allOf[1:]:
-            merged_schema = _merge_object_schemas(merged_schema, schema)
-        return get_parser(parsing_state, merged_schema)
+        return get_parser(parsing_state, _merge_all_of_schemas(value_schema.allOf))
     if value_schema.extras and 'const' in value_schema.extras:
         allowed_value = value_schema.extras['const']
         is_string = type(allowed_value) == str
@@ -535,8 +588,7 @@ class StringParsingState(PrimitiveParsingState):
         self.min_length = min_length
         self.max_length = max_length
         self.pattern = pattern
-        if self.pattern and (self.min_length or self.max_length):
-            raise LMFormatEnforcerException("String schema contains both a pattern and a min/max length, which is not currently supported")
+        _validate_pattern_length(self.pattern, self.min_length, self.max_length)
         # We implicitly force the string to match the entire regex, so leading ^ and trailing $ are reduntant.
         if self.pattern and self.pattern.startswith("^"):
             self.pattern = self.pattern[1:]

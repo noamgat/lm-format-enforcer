@@ -8,8 +8,9 @@ from enum import Enum
 import pytest
 from lmformatenforcer.characterlevelparser import CharacterLevelParserConfig
 from lmformatenforcer.consts import BACKSLASH, BACKSLASH_ESCAPING_CHARACTERS, COMPLETE_ALPHABET, CONFIG_ENV_VAR_STRICT_JSON_FIELD_ORDER, CONFIG_ENV_VAR_MAX_CONSECUTIVE_WHITESPACES, CONFIG_ENV_VAR_MAX_JSON_ARRAY_LENGTH
+from lmformatenforcer.exceptions import LMFormatEnforcerException
 
-from .common import assert_parser_with_string, CharacterNotAllowedException
+from .common import assert_parser_with_string, assert_parser_with_string_direct, CharacterNotAllowedException
 
 
 def _test_json_schema_parsing_with_string(string: str, 
@@ -74,6 +75,84 @@ class SampleModel(BaseModel):
 def test_minimal():
     test_string = '{"num":1}'
     _test_json_schema_parsing_with_string(test_string, SampleModel.model_json_schema(), True)
+
+
+@pytest.mark.parametrize("bounds", [{"minLength": 1}, {"maxLength": 3}, {"maxLength": 0}])
+@pytest.mark.parametrize(
+    "wrap_schema",
+    [
+        pytest.param(lambda schema: schema, id="root"),
+        pytest.param(
+            lambda schema: {"type": "object", "properties": {"name": schema}},
+            id="object-property",
+        ),
+        pytest.param(
+            lambda schema: {"type": "array", "items": schema}, id="array-item"
+        ),
+        pytest.param(
+            lambda schema: {"type": "object", "additionalProperties": schema},
+            id="dictionary-value",
+        ),
+        pytest.param(
+            lambda schema: {
+                "type": "object",
+                "properties": {"name": schema},
+                "oneOf": [{"type": "object", "properties": {}}],
+            },
+            id="one-of-with-shared-property",
+        ),
+        pytest.param(
+            lambda schema: {
+                "type": "object",
+                "properties": {"name": {"$ref": "#/$defs/Name"}},
+                "$defs": {"Name": {"anyOf": [{"type": "null"}, schema]}},
+            },
+            id="referenced-union",
+        ),
+    ],
+)
+def test_pattern_with_length_constraint_rejected_at_construction(bounds, wrap_schema):
+    schema = wrap_schema({"type": "string", "pattern": "^[a-z]+$", **bounds})
+    with pytest.raises(LMFormatEnforcerException, match="both a pattern and a min/max length"):
+        JsonSchemaParser(schema)
+
+
+def test_unused_pattern_length_constraints_do_not_block_generation():
+    unused = {"type": "string", "pattern": "^[a-z]+$", "minLength": 1}
+    schema = {"type": "array", "maxItems": 0, "items": unused, "$defs": {"Unused": unused}}
+    assert_parser_with_string_direct("[]", JsonSchemaParser(schema), True)
+
+
+def test_recursive_schema_can_be_constructed_with_a_pattern_only():
+    schema = {
+        "$ref": "#/$defs/Node",
+        "$defs": {
+            "Node": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "pattern": "^[a-z]+$", "minLength": 0},
+                    "child": {"$ref": "#/$defs/Node"},
+                },
+            },
+        },
+    }
+    assert_parser_with_string_direct(
+        '{"name":"root","child":{"name":"leaf"}}', JsonSchemaParser(schema), True
+    )
+
+
+def test_pattern_length_check_uses_effective_all_of_property():
+    schema = {
+        "allOf": [
+            {
+                "type": "object",
+                "properties": {"name": {"type": "string", "pattern": "[a-z]+", "minLength": 1}},
+            },
+            {"type": "object", "properties": {"name": {"type": "string", "pattern": "[a-z]+"}}},
+        ]
+    }
+    assert_parser_with_string_direct('{"name":"ok"}', JsonSchemaParser(schema), True)
+
 
 def test_parsing_test_model():
     test_string = '{"num":1,"dec":1.1,"message":"ok","list_of_strings":["a","b","c"],"inner_dict":{"a":{"list_of_ints":[1,2,3]}}}'
