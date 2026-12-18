@@ -894,3 +894,32 @@ def test_additional_properties_schema_object():
     _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
     _test_json_schema_parsing_with_string('{"a": "string_value"}', schema, False)
 
+
+def test_additional_properties_schema_alongside_properties():
+    # additionalProperties applies to keys that are not listed in
+    # properties. It used to be ignored whenever properties was present,
+    # so a valid extra key could not be generated at all.
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": {"type": "integer"},
+    }
+    _test_json_schema_parsing_with_string('{"name": "a", "score": 3}', schema, True)
+    _test_json_schema_parsing_with_string('{"score": 3, "name": "a"}', schema, True)
+    _test_json_schema_parsing_with_string('{"name": "a"}', schema, True)
+    # The extra value still has to match the additionalProperties schema,
+    # and the declared property keeps its own schema.
+    _test_json_schema_parsing_with_string('{"name": "a", "score": "3"}', schema, False)
+    _test_json_schema_parsing_with_string('{"name": 1, "score": 3}', schema, False)
+
+
+def test_additional_properties_true_alongside_properties():
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": True,
+    }
+    _test_json_schema_parsing_with_string('{"name": "a", "extra": [1, 2]}', schema, True)
+    _test_json_schema_parsing_with_string('{"name": 1, "extra": true}', schema, False)

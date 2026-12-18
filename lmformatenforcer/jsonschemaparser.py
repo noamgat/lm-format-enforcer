@@ -298,6 +298,11 @@ class ObjectParsingState(BaseParsingState):
         # Javascript objects represent both classes and dictionaries, so we need to know which one we are parsing
         self.is_dictionary = self.schema_object.properties is None
 
+    @property
+    def allows_additional_properties(self) -> bool:
+        additional = self.schema_object.additionalProperties
+        return additional is True or isinstance(additional, JsonSchemaObject)
+
     def clone(self) -> 'ObjectParsingState':
         clone = ObjectParsingState(self.schema_object, self.root)
         clone.current_stage = self.current_stage
@@ -326,11 +331,14 @@ class ObjectParsingState(BaseParsingState):
                     next_required_key = next((key for key in required_keys if key not in self.existing_keys), None)
                     if self.root.config.force_json_field_order and next_required_key:
                         possible_keys = [next_required_key]
-                    else:
+                    elif not self.allows_additional_properties:
                         possible_keys = list(self.schema_object.properties.keys())
                         possible_keys = list(
                             set(possible_keys).difference(self.existing_keys)
                         )
+                    # With additionalProperties set to a schema or True, keys
+                    # outside properties are also allowed, so the key parser
+                    # stays unrestricted (possible_keys is None).
                 # We send require_opening_quote=True and then add_character('"') instead of require_opening_quote=False
                 # Because there is a difference between "don't need a quote" and "received it before creating the parser"
                 key_parser = StringParsingState(
@@ -344,13 +352,12 @@ class ObjectParsingState(BaseParsingState):
                 self.current_stage = ObjectParsingStage.PARSING_VALUE
                 self.current_key = self.root.context.active_parser.last_parsed_string
                 self.existing_keys.append(self.current_key)
-                if self.is_dictionary:
-                    if isinstance(self.schema_object.additionalProperties, JsonSchemaObject):
-                        value_schema = self.schema_object.additionalProperties
-                    else:
-                        value_schema = JsonSchemaParser.ANY_JSON_OBJECT_SCHEMA
-                else:
+                if not self.is_dictionary and self.current_key in self.schema_object.properties:
                     value_schema = self.schema_object.properties[self.current_key]
+                elif isinstance(self.schema_object.additionalProperties, JsonSchemaObject):
+                    value_schema = self.schema_object.additionalProperties
+                else:
+                    value_schema = JsonSchemaParser.ANY_JSON_OBJECT_SCHEMA
                 self.current_key_parser = get_parser(
                     self.root, value_schema
                 )
@@ -380,8 +387,10 @@ class ObjectParsingState(BaseParsingState):
         )
         required_keys = self.schema_object.required or []
         can_end = set(self.existing_keys).issuperset(required_keys)
-        can_parse_key = self.is_dictionary or set(possible_keys).difference(
-            self.existing_keys
+        can_parse_key = (
+            self.is_dictionary
+            or self.allows_additional_properties
+            or set(possible_keys).difference(self.existing_keys)
         )
 
         possible_characters = [c for c in WHITESPACE_CHARACTERS]
