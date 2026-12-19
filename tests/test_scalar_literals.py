@@ -77,3 +77,37 @@ def test_scalar_const_delimiters():
     assert accepts(schema, ' { "value" : true , "next" : null } ')
     assert not accepts(schema, '{"value":false,"next":null}')
     assert not accepts(schema, '{"value":true,"next":0}')
+
+
+MIXED_ENUM = ["auto", 0, None]
+
+
+def test_mixed_scalar_enum_pydantic_literal():
+    from typing import Literal
+    from pydantic import BaseModel
+
+    class VoiceOptions(BaseModel):
+        channel: Literal["auto", 0, None]
+
+    schema = VoiceOptions.model_json_schema()
+    for value in MIXED_ENUM:
+        assert accepts(schema, json.dumps({"channel": value}))
+    for bad in ['{"channel":"0"}', '{"channel":"null"}', '{"channel":1}', '{"channel":auto}']:
+        assert not accepts(schema, bad)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_mixed_scalar_enum_spellings(nested):
+    schema = {"enum": MIXED_ENUM}
+    if nested:
+        schema = {"type": "array", "items": schema}
+    for value in MIXED_ENUM + [1.5, -2]:
+        text = json.dumps(value)
+        assert accepts(schema, json.dumps([value]) if nested else text) == (value in MIXED_ENUM)
+    for text in ['"0"', '"null"', "1", "false"] + ([] if nested else ["auto"]):
+        assert not accepts(schema, json.dumps([text]) if nested else text)
+
+
+def test_mixed_enum_with_object_member_still_unsupported():
+    with pytest.raises(Exception, match="Unsupported enum type"):
+        JsonSchemaParser({"enum": ["a", {"b": 1}]}).get_allowed_characters()

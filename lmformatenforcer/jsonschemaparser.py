@@ -227,23 +227,45 @@ def get_parser(
         value_schema = JsonSchemaObject(**class_dict)
         return get_parser(parsing_state, value_schema)
     elif value_schema.enum:
-        is_numeric = all(isinstance(i, (int, float)) for i in value_schema.enum)
-        is_string = all(isinstance(i, (str)) for i in value_schema.enum)
+        enum_values = value_schema.enum
+        is_numeric = all(isinstance(i, (int, float)) for i in enum_values)
+        is_string = all(isinstance(i, (str)) for i in enum_values)
+        is_scalar = all(i is None or isinstance(i, (str, int, float)) for i in enum_values)
         if is_string:
             return StringParsingState(
             parsing_state,
-            value_schema.enum,
+            enum_values,
             require_opening_quote=True,
         )
         elif is_numeric:
             return StringParsingState(
                 parsing_state,
-                [json.dumps(i) for i in value_schema.enum],
+                [json.dumps(i) for i in enum_values],
                 require_opening_quote=False,
                 require_closing_quote=False,
             )
+        elif is_scalar:
+            # Mixed scalar enum (e.g. Pydantic's Literal["auto", 0, None]): accept the JSON
+            # spelling of each choice, keeping quoted strings distinct from numbers/null.
+            parsers: List[CharacterLevelParser] = []
+            string_choices = [i for i in enum_values if isinstance(i, str)]
+            if string_choices:
+                parsers.append(StringParsingState(
+                    parsing_state,
+                    string_choices,
+                    require_opening_quote=True,
+                ))
+            non_string_choices = [i for i in enum_values if not isinstance(i, str)]
+            if non_string_choices:
+                parsers.append(StringParsingState(
+                    parsing_state,
+                    [json.dumps(i) for i in non_string_choices],
+                    require_opening_quote=False,
+                    require_closing_quote=False,
+                ))
+            return parsers[0] if len(parsers) == 1 else UnionParser(parsers)
         else:
-            raise Exception("Unsupported enum type " + str(value_schema.enum))
+            raise Exception("Unsupported enum type " + str(enum_values))
     elif value_schema.type == "integer":
         return NumberParsingState(parsing_state, False)
     elif value_schema.type == "boolean":
