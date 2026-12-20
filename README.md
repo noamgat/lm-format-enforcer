@@ -58,7 +58,7 @@ print(result)
 
 ## Capabilities / Advantages
 
-- Works with any Python language model and tokenizer. Already supports [transformers](https://github.com/huggingface/transformers), [LangChain](https://python.langchain.com/docs/integrations/llms/lmformatenforcer_experimental), [LlamaIndex](https://docs.llamaindex.ai/en/latest/community/integrations/lmformatenforcer.html), [llama.cpp](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_llamacpppython_integration.ipynb), [vLLM](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_vllm_integration.ipynb), [Haystack](https://haystack.deepset.ai/integrations/lmformatenforcer), [NVIDIA TensorRT-LLM](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_trtllm_integration.ipynb) and [ExLlamaV2](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_exllamav2_integration.ipynb).
+- Works with any Python language model and tokenizer. Already supports [transformers](https://github.com/huggingface/transformers), [LangChain](https://python.langchain.com/docs/integrations/llms/lmformatenforcer_experimental), [LlamaIndex](https://docs.llamaindex.ai/en/latest/community/integrations/lmformatenforcer.html), [llama.cpp](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_llamacpppython_integration.ipynb), [older vLLM releases](#vllm-server-integration), [Haystack](https://haystack.deepset.ai/integrations/lmformatenforcer), [NVIDIA TensorRT-LLM](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_trtllm_integration.ipynb) and [ExLlamaV2](https://github.com/noamgat/lm-format-enforcer/blob/main/samples/colab_exllamav2_integration.ipynb).
 - Supports batched generation and beam searches - each input / beam can have different tokens filtered at every timestep
 - Supports JSON Schema, JSON Mode (schemaless) and Regular Expression formats
 - Supports both required and optional fields in JSON schemas
@@ -97,31 +97,30 @@ For the different ways to integrate with huggingface transformers, see the [unit
 
 ## vLLM Server Integration
 
-LM Format Enforcer is integrated into the [vLLM](https://github.com/vllm-project/vllm) inference server. vLLM includes an [OpenAI compatible server](https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html) with added capabilities that allow using LM Format Enforcer without writing custom inference code.
+vLLM deprecated its built-in `lm-format-enforcer` structured outputs backend in
+v0.33.0 and [removed it in v0.35.0](https://github.com/vllm-project/vllm/pull/69564).
+On vLLM v0.35.0 and later, installing `lm-format-enforcer` does not add that
+backend back to the server. Use a backend supported by your vLLM release for
+server-side structured outputs.
 
-Use LM Format Enforcer with the vLLM OpenAI Server either by adding the [vLLM command line parameter](https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html#command-line-arguments-for-the-server):
+If you are maintaining a deployment on an older vLLM release, see that
+release's documentation for backend selection and request fields. The
+[legacy integration notebook](samples/colab_vllm_integration.ipynb) is for
+older versions and is not a quickstart for the current server.
 
+To use LM Format Enforcer directly without vLLM, see the
+[Transformers tutorial](#basic-tutorial) above. To verify the package installation
+without downloading a model, try this small parser example:
+
+```python
+from lmformatenforcer import RegexParser
+
+parser = RegexParser(r"positive|negative")
+for character in "positive":
+    assert character in parser.get_allowed_characters()
+    parser = parser.add_character(character)
+assert parser.can_end()
 ```
-python -m vllm.entrypoints.openai.api_server \
-  --model mistralai/Mistral-7B-Instruct-v0.2 \
-  --guided-decoding-backend lm-format-enforcer
- ```
-
-Or on a per-request basis, by adding the `guided_decoding_backend` parameter to the request together with the guided decoding parameters:
-
-```
-completion = client.chat.completions.create(
-  model="mistralai/Mistral-7B-Instruct-v0.2",
-  messages=[
-    {"role": "user", "content": "Classify this sentiment: LMFE is wonderful!"}
-  ],
-  extra_body={
-    "guided_regex": "[Pp]ositive|[Nn]egative",
-    "guided_decoding_backend": "lm-format-enforcer"
-  }
-)
-```
-Json schema and choice decoding also supported via `guided_json` and `guided_choice` [extra parameters](https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html#extra-parameters-for-chat-api).
 
 ## How does it work?
 
@@ -194,7 +193,7 @@ There are two ways to control these heuristics:
 
 ### Option 1: via Environment Variables
 
-There are several environment variables that can be set, that affect the operation of the library. This method is useful when you don't want to modify the code, for example when using the library through the vLLM OpenAI server.
+Set these environment variables to change the library's behavior without editing your application code.
 
 - `LMFE_MAX_CONSECUTIVE_WHITESPACES` - How many consecutive whitespaces are allowed when parsing JsonSchemaObjects. Default: 12.
 - `LMFE_STRICT_JSON_FIELD_ORDER` - Should the JsonSchemaParser force the properties to appear in the same order as they appear in the 'required' list of the JsonSchema? (Note: this is consistent with the order of declaration in Pydantic models). Default: False.
