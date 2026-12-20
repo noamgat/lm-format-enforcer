@@ -139,8 +139,11 @@ class TokenEnforcer:
         allowed_tokens.extend(tree_node.tokens)
         allowed_characters = parser.get_allowed_characters()
         relevant_characters = tree_node.children.keys()
-        # This next line is the heart of the traversal algorithm. We only explore paths that are shared by both the parser and the tokenizer.
-        characters_to_explore = set(relevant_characters).intersection(allowed_characters)
+        # Most prefixes have few children. Avoid iterating a broad regex alphabet at each one.
+        if len(relevant_characters) <= len(allowed_characters):
+            characters_to_explore = {c for c in relevant_characters if c in allowed_characters}
+        else:
+            characters_to_explore = {c for c in allowed_characters if c in relevant_characters}
         
         # Performance optimization: If we are in JSON freetext, all of the tokens that don't contain quote, or end with quote, are legal, so we take
         # their cached list. If the quote character is allowed, we only need to dynamically explore the cases where the string starts with a quote.
