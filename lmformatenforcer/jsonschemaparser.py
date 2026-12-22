@@ -173,6 +173,11 @@ def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSche
     return option_schema
 
 
+def _decode_json_pointer_token(token: str) -> str:
+    # RFC 6901 section 4 requires replacing ~1 before ~0 so ~01 becomes ~1, not /.
+    return token.replace("~1", "/").replace("~0", "~")
+
+
 def get_parser(
     parsing_state: JsonSchemaParser,
     value_schema: JsonSchemaObject
@@ -214,7 +219,7 @@ def get_parser(
     elif value_schema.type == "object":
         return ObjectParsingState(value_schema, parsing_state)
     elif value_schema.type == None and value_schema.ref:
-        value_class_name = value_schema.ref.split('/')[-1]
+        value_class_name = _decode_json_pointer_token(value_schema.ref.split('/')[-1])
         extras = parsing_state.context.model_class.extras
         # Pydantic V1 and V2 have different names for the definitions field
         if 'definitions' in extras:
