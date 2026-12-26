@@ -162,6 +162,8 @@ class BaseParsingState(CharacterLevelParser):
 
 def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSchemaObject) -> JsonSchemaObject:
     base_schema_properties = base_schema.properties or {}
+    if base_schema_properties and option_schema.properties is None:
+        option_schema.properties = {}
     for property_name, property_value in base_schema_properties.items():
         # We assume that if a property exists in both base and option, the option version will be
         # more specific, therefore we only take missing entries
