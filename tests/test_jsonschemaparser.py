@@ -9,7 +9,7 @@ import pytest
 from lmformatenforcer.characterlevelparser import CharacterLevelParserConfig
 from lmformatenforcer.consts import BACKSLASH, BACKSLASH_ESCAPING_CHARACTERS, COMPLETE_ALPHABET, CONFIG_ENV_VAR_STRICT_JSON_FIELD_ORDER, CONFIG_ENV_VAR_MAX_CONSECUTIVE_WHITESPACES, CONFIG_ENV_VAR_MAX_JSON_ARRAY_LENGTH
 
-from .common import assert_parser_with_string, CharacterNotAllowedException
+from .common import assert_parser_with_string, assert_parser_with_string_direct, CharacterNotAllowedException
 
 
 def _test_json_schema_parsing_with_string(string: str, 
@@ -424,6 +424,48 @@ def test_string_pattern_requirement():
 
     _test_json_schema_parsing_with_string('{"str_field": "ababab"}', SchemaWithPattern.model_json_schema(), True)
     _test_json_schema_parsing_with_string('{"str_field": "abc"}', SchemaWithPattern.model_json_schema(), False)
+
+
+@pytest.mark.parametrize("with_type", [True, False])
+@pytest.mark.parametrize("values,pattern,text,success", [
+    (["red", "blue"], "[a-z]+", '"red"', True),
+    (["red", "blue"], "[a-z]+", '"green"', False),
+    (["red", "Blue"], "[a-z]+", '"Blue"', False),
+    (["a", "ab"], "ab", '"a"', False),
+    (["a", "ab"], "ab", '"ab"', True),
+    (["", "a"], "b*", '""', True),
+    (["", "a"], "b*", '"a"', False),
+])
+def test_string_enum_with_pattern(values, pattern, text, success, with_type):
+    schema = {"enum": values, "pattern": pattern}
+    if with_type:
+        schema["type"] = "string"
+    assert_parser_with_string_direct(text, JsonSchemaParser(schema), success)
+
+
+def test_string_enum_pattern_complete_candidates():
+    parser = JsonSchemaParser({"type": "string", "enum": ["abc", "ade", "good"], "pattern": "abe|adc|good"})
+    opened = parser.add_character('"')
+    assert set(opened.get_allowed_characters()) == {"g"}
+    assert_parser_with_string_direct('"good"', parser, True)
+    assert set(opened.get_allowed_characters()) == {"g"}
+
+
+def test_string_enum_pattern_empty_intersection():
+    parser = JsonSchemaParser({"type": "string", "enum": ["abc", "ade"], "pattern": "abe|adc"})
+    assert parser.get_allowed_characters() == ""
+    assert not parser.can_end()
+
+
+def test_string_enum_pattern_array_count():
+    schema = {
+        "type": "array",
+        "items": {"type": "string", "enum": ["a", "b"], "pattern": "[ab]"},
+        "minItems": 3,
+        "maxItems": 3,
+    }
+    assert_parser_with_string_direct('["a","b"]', JsonSchemaParser(schema), False)
+    assert_parser_with_string_direct('["a","b","a"]', JsonSchemaParser(schema), True)
 
 
 def test_phone_number_in_string():

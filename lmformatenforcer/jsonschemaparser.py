@@ -173,6 +173,38 @@ def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSche
     return option_schema
 
 
+def _get_string_parser(
+    parsing_state: JsonSchemaParser,
+    allowed_strings: Optional[List[str]],
+    pattern: Optional[str] = None,
+    min_length: Optional[int] = None,
+    max_length: Optional[int] = None,
+) -> CharacterLevelParser:
+    parser = StringParsingState(
+        parsing_state,
+        allowed_strings or [],
+        require_opening_quote=True,
+        min_length=min_length,
+        max_length=max_length,
+        pattern=pattern,
+    )
+    if not allowed_strings or not parser.regex_parser:
+        return parser
+
+    # Prune enum values without a complete regex match before offering prefixes.
+    matching_strings = [
+        value
+        for value in allowed_strings
+        if isinstance(value, str) and parser.regex_parser.context.pattern.accepts(value)
+    ]
+    if not matching_strings:
+        return UnionParser([])
+    parser.allowed_strings = matching_strings
+    parser.pattern = None
+    parser.regex_parser = None
+    return parser
+
+
 def get_parser(
     parsing_state: JsonSchemaParser,
     value_schema: JsonSchemaObject
@@ -197,10 +229,9 @@ def get_parser(
                                   require_opening_quote=is_string, 
                                   require_closing_quote=is_string)
     if value_schema.type == "string":
-        return StringParsingState(
+        return _get_string_parser(
             parsing_state,
             value_schema.enum,
-            require_opening_quote=True,
             min_length=value_schema.minLength,
             max_length=value_schema.maxLength,
             pattern=value_schema.pattern,
@@ -230,11 +261,9 @@ def get_parser(
         is_numeric = all(isinstance(i, (int, float)) for i in value_schema.enum)
         is_string = all(isinstance(i, (str)) for i in value_schema.enum)
         if is_string:
-            return StringParsingState(
-            parsing_state,
-            value_schema.enum,
-            require_opening_quote=True,
-        )
+            return _get_string_parser(
+                parsing_state, value_schema.enum, pattern=value_schema.pattern
+            )
         elif is_numeric:
             return StringParsingState(
                 parsing_state,
