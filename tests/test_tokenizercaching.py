@@ -1,5 +1,37 @@
 
+from lmformatenforcer import JsonSchemaParser, TokenEnforcer, TokenEnforcerTokenizerData
 from lmformatenforcer.tokenizerprefixtree import JsonFreetextTokenCache
+
+
+def test_json_freetext_rejects_raw_control_characters():
+    vocab = [chr(i) for i in range(128)] + ["a\tb", r"\t"]
+    data = TokenEnforcerTokenizerData(
+        [(i, token, False) for i, token in enumerate(vocab)],
+        lambda ids: "".join(vocab[i] for i in ids),
+        eos_token_id=len(vocab),
+        use_bitmask=False,
+        vocab_size=len(vocab) + 1,
+    )
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string", "minLength": 6}},
+        "required": ["title"],
+    }
+    enforcer = TokenEnforcer(data, JsonSchemaParser(schema))
+    prefix = []
+    allowed = enforcer.get_allowed_tokens(prefix)
+    assert allowed.is_token_allowed(ord("\t"))  # valid whitespace outside a string
+    for char in '{"title":"abc':
+        assert allowed.is_token_allowed(ord(char))
+        prefix.append(ord(char))
+        allowed = enforcer.get_allowed_tokens(prefix)
+
+    assert not allowed.is_token_allowed(ord('"'))  # still below minLength
+    assert not any(allowed.is_token_allowed(i) for i in range(32))
+    assert not allowed.is_token_allowed(vocab.index("a\tb"))
+    assert allowed.is_token_allowed(vocab.index(r"\t"))
+    assert allowed.is_token_allowed(ord(" "))
+
 
 def test_json_freetext_cache():
     token_to_str = {}
