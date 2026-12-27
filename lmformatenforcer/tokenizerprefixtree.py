@@ -62,8 +62,8 @@ class JsonFreetextTokenCache:
 
         has_non_trailing_backslash = "\\" in token_str[:-1]
         has_quote_before_end = '"' in token_str[0:-1]
-        has_newline = "\n" in token_str or "\r" in token_str
-        if has_non_trailing_backslash or has_quote_before_end or has_newline:
+        has_control_character = any(ord(char) < 0x20 for char in token_str)
+        if has_non_trailing_backslash or has_quote_before_end or has_control_character:
             try:
                 json.loads(f'"{token_str}"')
             except json.decoder.JSONDecodeError:
