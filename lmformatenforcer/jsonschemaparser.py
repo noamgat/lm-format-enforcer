@@ -566,7 +566,10 @@ class StringParsingState(PrimitiveParsingState):
         return clone
 
     def add_character(self, new_character: str):
-        if (not self.parsed_string or self.seen_closing_quote) and new_character in WHITESPACE_CHARACTERS:
+        if new_character in WHITESPACE_CHARACTERS and (
+            not self.seen_opening_quote or self.seen_closing_quote or
+            (not self.require_opening_quote and not self.parsed_string)
+        ):
             return self
         self = cast(StringParsingState, super().add_character(new_character))
         if new_character == '"':

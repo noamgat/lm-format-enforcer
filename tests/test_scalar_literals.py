@@ -77,3 +77,11 @@ def test_scalar_const_delimiters():
     assert accepts(schema, ' { "value" : true , "next" : null } ')
     assert not accepts(schema, '{"value":false,"next":null}')
     assert not accepts(schema, '{"value":true,"next":0}')
+
+
+def test_leading_spaces_in_strings():
+    schema = {"type": "string", "enum": [" a", "b"]}
+    assert accepts(schema, ' " a" ')
+    assert not accepts(schema, '"  b"')
+    assert accepts({"type": "string", "minLength": 1}, '" "')
+    assert not accepts({"type": "string", "maxLength": 2}, '"  a"')
