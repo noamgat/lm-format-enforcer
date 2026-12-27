@@ -1,10 +1,11 @@
 
+import pytest
+
 from lmformatenforcer import JsonSchemaParser, TokenEnforcer, TokenEnforcerTokenizerData
 from lmformatenforcer.tokenizerprefixtree import JsonFreetextTokenCache
 
 
-def test_json_freetext_rejects_raw_control_characters():
-    vocab = [chr(i) for i in range(128)] + ["a\tb", r"\t"]
+def _title_prefix(vocab, min_length):
     data = TokenEnforcerTokenizerData(
         [(i, token, False) for i, token in enumerate(vocab)],
         lambda ids: "".join(vocab[i] for i in ids),
@@ -14,7 +15,7 @@ def test_json_freetext_rejects_raw_control_characters():
     )
     schema = {
         "type": "object",
-        "properties": {"title": {"type": "string", "minLength": 6}},
+        "properties": {"title": {"type": "string", "minLength": min_length}},
         "required": ["title"],
     }
     enforcer = TokenEnforcer(data, JsonSchemaParser(schema))
@@ -25,12 +26,33 @@ def test_json_freetext_rejects_raw_control_characters():
         assert allowed.is_token_allowed(ord(char))
         prefix.append(ord(char))
         allowed = enforcer.get_allowed_tokens(prefix)
+    return enforcer, prefix, allowed
 
+
+def test_json_freetext_rejects_raw_control_characters():
+    vocab = [chr(i) for i in range(128)] + ["a\tb", r"\t"]
+    _, _, allowed = _title_prefix(vocab, min_length=6)
     assert not allowed.is_token_allowed(ord('"'))  # still below minLength
     assert not any(allowed.is_token_allowed(i) for i in range(32))
     assert not allowed.is_token_allowed(vocab.index("a\tb"))
     assert allowed.is_token_allowed(vocab.index(r"\t"))
     assert allowed.is_token_allowed(ord(" "))
+
+
+@pytest.mark.parametrize("min_length", [0, 6])
+def test_json_freetext_after_escaped_quote(min_length):
+    raw_controls = ['"' + chr(i) for i in range(32)]
+    vocab = [chr(i) for i in range(128)] + raw_controls + ["雪", '"雪', r'"\n']
+    enforcer, prefix, allowed = _title_prefix(vocab, min_length)
+
+    # A newline after a closing quote is whitespace outside the string.
+    assert allowed.is_token_allowed(vocab.index('"\n')) == (min_length == 0)
+    assert allowed.is_token_allowed(ord("\\"))
+    allowed = enforcer.get_allowed_tokens(prefix + [ord("\\")])
+    # An escaped quote leaves the rest of the token inside the string.
+    assert not any(allowed.is_token_allowed(vocab.index(token)) for token in raw_controls)
+    assert allowed.is_token_allowed(vocab.index('"雪'))
+    assert allowed.is_token_allowed(vocab.index(r'"\n'))
 
 
 def test_json_freetext_cache():

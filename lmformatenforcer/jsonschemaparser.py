@@ -21,6 +21,7 @@ class JsonSchemaParser(CharacterLevelParser):
         # We store the active parser in the context, so that if a node adds to the stack, it knows
         # to which parser's stack to add.
         active_parser: "JsonSchemaParser"
+        string_alphabet: str
         alphabet_without_quotes: str
         regex_parser_cache: Dict[str, RegexParser] = {}
 
@@ -45,7 +46,7 @@ class JsonSchemaParser(CharacterLevelParser):
             json_schema = json_schema or _ANY_JSON_SCHEMA_DICT
             self.context.model_class = JsonSchemaObject(**json_schema)
             self.context.active_parser = self
-            self.context.alphabet_without_quotes = self.config.alphabet.replace('"', '')
+            self._update_alphabet(self.config.alphabet)
         
         self.num_consecutive_whitespaces = num_consecutive_whitespaces
         if existing_stack is None:
@@ -55,6 +56,18 @@ class JsonSchemaParser(CharacterLevelParser):
         self.last_parsed_string = ""
         self.last_non_whitespace_character = ""
     
+    def _update_alphabet(self, alphabet: str):
+        # Raw control characters are invalid inside strings. Keep JSON whitespace
+        # available to the surrounding object, list and other parsers.
+        self.context.string_alphabet = ''.join(c for c in alphabet if ord(c) >= 0x20)
+        self.context.alphabet_without_quotes = self.context.string_alphabet.replace('"', '')
+
+    @CharacterLevelParser.config.setter
+    def config(self, new_config: CharacterLevelParserConfig):
+        # TokenEnforcer supplies the tokenizer's alphabet after construction.
+        CharacterLevelParser.config.fset(self, new_config)
+        self._update_alphabet(new_config.alphabet)
+
     def add_character(self, new_character: str) -> CharacterLevelParser:
         self.context.active_parser = self
         # Assumption: The top-most parser that can accept the character is the one that should accept it.
@@ -618,7 +631,7 @@ class StringParsingState(PrimitiveParsingState):
                 return self.root.context.alphabet_without_quotes + BACKSLASH
             if self.max_length is not None and len(self.parsed_string) >= self.max_length:
                 return '"'
-            return self.root.config.alphabet + BACKSLASH
+            return self.root.context.string_alphabet + BACKSLASH
 
     def can_end(self) -> bool:
         if self.require_closing_quote:
