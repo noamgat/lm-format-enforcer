@@ -80,6 +80,11 @@ class JsonSchemaParser(CharacterLevelParser):
             updated_parser.num_consecutive_whitespaces = 0
             updated_parser.last_non_whitespace_character = new_character
 
+        if updated_parser.object_stack and isinstance(updated_parser.object_stack[-1], _ObjectUnionStart):
+            # Keep the union's input check even while all branches share a stack.
+            # Otherwise a rejected character could be consumed by a parent parser.
+            return UnionParser([updated_parser])
+
         if updated_parser.object_stack and isinstance(updated_parser.object_stack[-1], UnionParser) and \
             any(isinstance(parser, (ObjectParsingState, ListParsingState)) for parser in updated_parser.object_stack[-1].parsers):
             # If the top parser is a union parser with "advanced" (=parsers that modify the object stack) parsers inside, 
@@ -173,6 +178,34 @@ def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSche
     return option_schema
 
 
+class _ObjectUnionStart(CharacterLevelParser):
+    """Share leading whitespace across alternatives until an object actually starts."""
+
+    def __init__(self, union: UnionParser):
+        super().__init__(union.config)
+        self.union = union
+
+    def get_allowed_characters(self) -> str:
+        return self.union.parsers[0].get_allowed_characters()
+
+    def add_character(self, new_character: str) -> CharacterLevelParser:
+        if new_character in WHITESPACE_CHARACTERS:
+            return self
+        return self.union.add_character(new_character)
+
+    def can_end(self) -> bool:
+        return False
+
+
+def _schema_union(parsers: List[CharacterLevelParser]) -> CharacterLevelParser:
+    union = UnionParser(parsers)
+    # Every unstarted object accepts exactly whitespace and "{". Defer splitting
+    # their stacks while the tokenizer explores whitespace-only prefixes.
+    if len(parsers) > 1 and all(isinstance(p, ObjectParsingState) for p in parsers):
+        return _ObjectUnionStart(union)
+    return union
+
+
 def get_parser(
     parsing_state: JsonSchemaParser,
     value_schema: JsonSchemaObject
@@ -181,7 +214,7 @@ def get_parser(
         raise Exception("JsonSchemaParser: Value schema is None")
     if value_schema.anyOf:
         parsers = [get_parser(parsing_state, schema) for schema in value_schema.anyOf]
-        return UnionParser(parsers)
+        return _schema_union(parsers)
     if value_schema.allOf:
         merged_schema = value_schema.allOf[0]
         for schema in value_schema.allOf[1:]:
@@ -210,7 +243,7 @@ def get_parser(
         # And then create a UnionParser based on the combined options
         merged_schemas = [_merge_object_schemas(value_schema, option_schema) for option_schema in value_schema.oneOf]
         object_parsing_options = [ObjectParsingState(merged_schema, parsing_state) for merged_schema in merged_schemas]
-        return UnionParser(object_parsing_options)
+        return _schema_union(object_parsing_options)
     elif value_schema.type == "object":
         return ObjectParsingState(value_schema, parsing_state)
     elif value_schema.type == None and value_schema.ref:
