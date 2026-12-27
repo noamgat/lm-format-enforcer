@@ -894,3 +894,31 @@ def test_additional_properties_schema_object():
     _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
     _test_json_schema_parsing_with_string('{"a": "string_value"}', schema, False)
 
+
+
+def test_property_name_with_escaped_quote():
+    """Issue #220: a property name containing a double quote is written with
+    a JSON escape in the output and must not crash with a KeyError."""
+    schema = {
+        "type": "object",
+        "properties": {'a"b': {"type": "integer"}},
+        "required": ['a"b'],
+        "additionalProperties": False,
+    }
+    _test_json_schema_parsing_with_string(r'{"a\"b": 1}', schema, True)
+
+
+def test_property_names_with_backslash_and_newline():
+    schema = {
+        "type": "object",
+        "properties": {'a\\b': {"type": "integer"}, 'c\nd': {"type": "string"}},
+        "required": ['a\\b', 'c\nd'],
+        "additionalProperties": False,
+    }
+    _test_json_schema_parsing_with_string(r'{"a\\b": 1, "c\nd": "x"}', schema, True)
+
+
+def test_enum_value_with_escaped_quote_and_backslash():
+    schema = {"type": "string", "enum": ['say "hi"', 'back\\slash']}
+    _test_json_schema_parsing_with_string(r'"say \"hi\""', schema, True)
+    _test_json_schema_parsing_with_string(r'"back\\slash"', schema, True)
