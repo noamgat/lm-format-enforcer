@@ -64,7 +64,7 @@ class JsonSchemaParser(CharacterLevelParser):
         while receiving_idx >= 0 and new_character not in self.object_stack[receiving_idx].get_allowed_characters():
             finished_receiver = self.object_stack[receiving_idx]
             if isinstance(finished_receiver, StringParsingState):
-                last_parsed_string = finished_receiver.parsed_string
+                last_parsed_string = finished_receiver.decoded_parsed_string()
             receiving_idx -= 1
         
         updated_stack = self.object_stack[:receiving_idx + 1]
@@ -101,7 +101,7 @@ class JsonSchemaParser(CharacterLevelParser):
         while new_object_stack and new_object_stack[-1].can_end() and new_object_stack[-1].get_allowed_characters() == '':
             finished_receiver = new_object_stack[-1]
             if isinstance(finished_receiver, StringParsingState):
-                updated_parser.last_parsed_string = finished_receiver.parsed_string
+                updated_parser.last_parsed_string = finished_receiver.decoded_parsed_string()
             del new_object_stack[-1]
             if new_object_stack:
                 new_top_parser = new_object_stack[-1]
@@ -528,6 +528,18 @@ class StringParsingState(PrimitiveParsingState):
     ):
         super().__init__(root)
         self.allowed_strings = allowed_strings
+        # Allowed strings (object keys, enum/const values) are matched against the
+        # raw JSON text, so a value containing a quote, backslash or control
+        # character must be compared in its JSON-escaped form: the key a"b is
+        # written as a\"b in the output. Values without an opening quote
+        # (true/false/null/numbers) are already raw JSON and stay as they are.
+        if allowed_strings and require_opening_quote:
+            self.escaped_allowed_strings = [
+                json.dumps(allowed_string, ensure_ascii=False)[1:-1]
+                for allowed_string in allowed_strings
+            ]
+        else:
+            self.escaped_allowed_strings = allowed_strings
         self.seen_closing_quote = False
         self.seen_opening_quote = not require_opening_quote
         self.require_closing_quote = require_closing_quote
@@ -565,6 +577,30 @@ class StringParsingState(PrimitiveParsingState):
         clone.seen_opening_quote = self.seen_opening_quote
         return clone
 
+    def _is_escaped_quote(self) -> bool:
+        # parsed_string already includes the quote just added; it is escaped
+        # when preceded by an odd number of backslashes.
+        backslashes = 0
+        for character in reversed(self.parsed_string[:-1]):
+            if character != BACKSLASH:
+                break
+            backslashes += 1
+        return backslashes % 2 == 1
+
+    def decoded_parsed_string(self) -> str:
+        """The parsed string with JSON escapes resolved.
+
+        Only strings matched against an allowed list accumulate the exact raw
+        JSON content (escape characters included), so only those can be
+        decoded reliably; free-form strings keep their historical value.
+        """
+        if not self.allowed_strings:
+            return self.parsed_string
+        try:
+            return json.loads(f'"{self.parsed_string}"')
+        except ValueError:
+            return self.parsed_string
+
     def add_character(self, new_character: str):
         if (not self.parsed_string or self.seen_closing_quote) and new_character in WHITESPACE_CHARACTERS:
             return self
@@ -573,13 +609,18 @@ class StringParsingState(PrimitiveParsingState):
             if not self.seen_opening_quote:
                 self.seen_opening_quote = True
                 self.parsed_string = ""
+            elif self._is_escaped_quote():
+                # An escaped quote (\") is string content, not the closing quote.
+                pass
             else:
                 self.seen_closing_quote = True
                 self.parsed_string = self.parsed_string[:-1]
         if self.regex_parser and new_character != '"' and self.seen_opening_quote and not self.seen_closing_quote:
             self.regex_parser = self.regex_parser.add_character(new_character)
-        if new_character == BACKSLASH:
-            # After a backslack we immediately have the escaping character, and if its 'u', we have 4 hex digits
+        if new_character == BACKSLASH and not self.allowed_strings:
+            # After a backslack we immediately have the escaping character, and if its 'u', we have 4 hex digits.
+            # For allowed strings the escape sequence is part of the allowed
+            # continuation itself, so it is consumed by this parser directly.
             escaping_character_parsers: List[CharacterLevelParser] = [StringParser(c) for c in BACKSLASH_ESCAPING_CHARACTERS]
             hex_digit_parser: CharacterLevelParser = UnionParser([StringParser(c) for c in "0123456789abcdefABCDEF"])
             unicode_components: List[CharacterLevelParser] = list([StringParser("u")] + [hex_digit_parser] * 4)
@@ -603,12 +644,12 @@ class StringParsingState(PrimitiveParsingState):
         if self.allowed_strings:
             allowed_continuations = [
                 s[len(self.parsed_string) :]
-                for s in self.allowed_strings
+                for s in self.escaped_allowed_strings
                 if s.startswith(self.parsed_string)
             ]
             allowed_next_characters = [allowed_continuation[0] for allowed_continuation in allowed_continuations if len(allowed_continuation) > 0]
             allowed_next_characters = list(set(allowed_next_characters))
-            if self.parsed_string in self.allowed_strings and self.require_closing_quote:
+            if self.parsed_string in self.escaped_allowed_strings and self.require_closing_quote:
                 allowed_next_characters.append('"')
             if (not self.parsed_string) and (not self.seen_opening_quote or not self.require_opening_quote):
                 allowed_next_characters.extend(WHITESPACE_CHARACTERS)
@@ -625,7 +666,7 @@ class StringParsingState(PrimitiveParsingState):
             return self.seen_closing_quote
         else:
             if self.allowed_strings:
-                return self.parsed_string in self.allowed_strings
+                return self.parsed_string in self.escaped_allowed_strings
             else:
                 return bool(self.parsed_string)
 
