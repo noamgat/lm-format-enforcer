@@ -266,7 +266,12 @@ def get_parser(
         item_schema = value_schema.items or JsonSchemaParser.ANY_JSON_OBJECT_SCHEMA
         return ListParsingState(parsing_state, item_schema, value_schema.minItems, value_schema.maxItems)
     elif isinstance(value_schema.type, list):
-        parsers = [get_parser(parsing_state, JsonSchemaObject(type=schema)) for schema in value_schema.type]
+        # Preserve sibling constraints without modifying a schema reused by later array items.
+        copy_schema = value_schema.model_copy if hasattr(value_schema, "model_copy") else value_schema.copy
+        parsers = [
+            get_parser(parsing_state, copy_schema(update={"type": member_type}))
+            for member_type in value_schema.type
+        ]
         return UnionParser(parsers)
     else:
         raise Exception("Unsupported type " + str(value_schema.type))
