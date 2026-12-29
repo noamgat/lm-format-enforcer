@@ -162,6 +162,8 @@ class BaseParsingState(CharacterLevelParser):
 
 def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSchemaObject) -> JsonSchemaObject:
     base_schema_properties = base_schema.properties or {}
+    if base_schema_properties and option_schema.properties is None:
+        option_schema.properties = {}
     for property_name, property_value in base_schema_properties.items():
         # We assume that if a property exists in both base and option, the option version will be
         # more specific, therefore we only take missing entries
@@ -171,6 +173,19 @@ def _merge_object_schemas(base_schema: JsonSchemaObject, option_schema: JsonSche
         if required_property not in option_schema.required:
             option_schema.required.append(required_property)
     return option_schema
+
+
+def _resolve_ref(parsing_state: JsonSchemaParser, value_schema: JsonSchemaObject) -> JsonSchemaObject:
+    value_class_name = value_schema.ref.split('/')[-1]
+    extras = parsing_state.context.model_class.extras
+    # Pydantic V1 and V2 have different names for the definitions field
+    if 'definitions' in extras:
+        definitions = extras['definitions']
+    elif '$defs' in extras:
+        definitions = extras['$defs']
+    else:
+        raise ValueError("No definitions found in schema")
+    return JsonSchemaObject(**definitions[value_class_name])
 
 
 def get_parser(
@@ -183,9 +198,11 @@ def get_parser(
         parsers = [get_parser(parsing_state, schema) for schema in value_schema.anyOf]
         return UnionParser(parsers)
     if value_schema.allOf:
-        merged_schema = value_schema.allOf[0]
-        for schema in value_schema.allOf[1:]:
-            merged_schema = _merge_object_schemas(merged_schema, schema)
+        members = [_resolve_ref(parsing_state, schema) if schema.ref else schema for schema in value_schema.allOf]
+        merged_schema = members[0]
+        for schema in members[1:]:
+            # The merge writes into its second argument, so give it a copy
+            merged_schema = _merge_object_schemas(merged_schema, deepcopy(schema))
         return get_parser(parsing_state, merged_schema)
     if value_schema.extras and 'const' in value_schema.extras:
         allowed_value = value_schema.extras['const']
@@ -214,18 +231,7 @@ def get_parser(
     elif value_schema.type == "object":
         return ObjectParsingState(value_schema, parsing_state)
     elif value_schema.type == None and value_schema.ref:
-        value_class_name = value_schema.ref.split('/')[-1]
-        extras = parsing_state.context.model_class.extras
-        # Pydantic V1 and V2 have different names for the definitions field
-        if 'definitions' in extras:
-            definitions = extras['definitions']
-        elif '$defs' in extras:
-            definitions = extras['$defs']
-        else:
-            raise ValueError("No definitions found in schema")
-        class_dict = definitions[value_class_name]
-        value_schema = JsonSchemaObject(**class_dict)
-        return get_parser(parsing_state, value_schema)
+        return get_parser(parsing_state, _resolve_ref(parsing_state, value_schema))
     elif value_schema.enum:
         is_numeric = all(isinstance(i, (int, float)) for i in value_schema.enum)
         is_string = all(isinstance(i, (str)) for i in value_schema.enum)
@@ -268,6 +274,11 @@ def get_parser(
     elif isinstance(value_schema.type, list):
         parsers = [get_parser(parsing_state, JsonSchemaObject(type=schema)) for schema in value_schema.type]
         return UnionParser(parsers)
+    elif value_schema.type is None:
+        # A schema without a type, such as pydantic's schema for Any, allows any value
+        if value_schema.properties is not None:
+            return ObjectParsingState(value_schema, parsing_state)
+        return get_parser(parsing_state, JsonSchemaParser.ANY_JSON_OBJECT_SCHEMA)
     else:
         raise Exception("Unsupported type " + str(value_schema.type))
 
