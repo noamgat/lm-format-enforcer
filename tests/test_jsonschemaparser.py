@@ -1,7 +1,7 @@
 import json
 import os
 from contextlib import contextmanager
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 from lmformatenforcer import JsonSchemaParser
 from enum import Enum
@@ -894,3 +894,25 @@ def test_additional_properties_schema_object():
     _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
     _test_json_schema_parsing_with_string('{"a": "string_value"}', schema, False)
 
+
+@pytest.mark.parametrize("value", ['1', '"a"', '{"b": 2}', '[1, 2]', 'null', 'true'])
+def test_field_annotated_any(value):
+    class AnyModel(BaseModel):
+        x: Any
+
+    _test_json_schema_parsing_with_string('{"x": %s}' % value, AnyModel.model_json_schema(), True)
+
+
+@pytest.mark.parametrize("ref_first", [True, False])
+def test_allof_with_ref_member(ref_first):
+    members = [
+        {"$ref": "#/$defs/B"},
+        {"type": "object", "properties": {"b": {"type": "integer"}}, "required": ["b"]},
+    ]
+    schema = {
+        "$defs": {"B": {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}},
+        "allOf": members if ref_first else members[::-1],
+    }
+
+    _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
+    _test_json_schema_parsing_with_string('{"b": 2}', schema, False)
