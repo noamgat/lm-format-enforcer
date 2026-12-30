@@ -9,7 +9,7 @@ import pytest
 from lmformatenforcer.characterlevelparser import CharacterLevelParserConfig
 from lmformatenforcer.consts import BACKSLASH, BACKSLASH_ESCAPING_CHARACTERS, COMPLETE_ALPHABET, CONFIG_ENV_VAR_STRICT_JSON_FIELD_ORDER, CONFIG_ENV_VAR_MAX_CONSECUTIVE_WHITESPACES, CONFIG_ENV_VAR_MAX_JSON_ARRAY_LENGTH
 
-from .common import assert_parser_with_string, CharacterNotAllowedException
+from .common import assert_parser_with_string, assert_parser_with_string_token_enforcer, CharacterNotAllowedException
 
 
 def _test_json_schema_parsing_with_string(string: str, 
@@ -38,6 +38,23 @@ def _test_json_schema_parsing_with_string(string: str,
         assert_parser_with_string(minified, parser, expect_success)
         pretty_printed = json.dumps(json.loads(string), indent=2, ensure_ascii=ensure_ascii_in_json_dumps)
         assert_parser_with_string(pretty_printed, parser, expect_success)
+
+
+@pytest.mark.parametrize("value", ["a", "你", "🚀", "é", "你好世界", "a你🚀é"])
+def test_string_length_limits_with_tokenizer_alphabet(value: str):
+    # The parser is created with the default (ASCII) alphabet, as users of the integrations do.
+    # TokenEnforcer then replaces it with the alphabet of the tokenizer.
+    def _test(expect_success: bool, **limits):
+        schema = {"type": "object", "properties": {"key": {"type": "string", **limits}}, "required": ["key"]}
+        string = json.dumps({"key": value}, ensure_ascii=False)
+        assert_parser_with_string_token_enforcer(string, JsonSchemaParser(schema), expect_success, None)
+
+    length = len(value)
+    _test(True, minLength=length)
+    _test(True, minLength=length, maxLength=length)
+    _test(False, minLength=length + 1)
+    if length > 1:
+        _test(False, maxLength=length - 1)
 
 
 class InnerModel(BaseModel):

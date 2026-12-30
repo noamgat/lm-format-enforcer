@@ -21,7 +21,6 @@ class JsonSchemaParser(CharacterLevelParser):
         # We store the active parser in the context, so that if a node adds to the stack, it knows
         # to which parser's stack to add.
         active_parser: "JsonSchemaParser"
-        alphabet_without_quotes: str
         regex_parser_cache: Dict[str, RegexParser] = {}
 
     object_stack: List[CharacterLevelParser]
@@ -45,7 +44,6 @@ class JsonSchemaParser(CharacterLevelParser):
             json_schema = json_schema or _ANY_JSON_SCHEMA_DICT
             self.context.model_class = JsonSchemaObject(**json_schema)
             self.context.active_parser = self
-            self.context.alphabet_without_quotes = self.config.alphabet.replace('"', '')
         
         self.num_consecutive_whitespaces = num_consecutive_whitespaces
         if existing_stack is None:
@@ -615,7 +613,8 @@ class StringParsingState(PrimitiveParsingState):
             return "".join(allowed_next_characters)
         else:
             if self.min_length is not None and len(self.parsed_string) < self.min_length:
-                return self.root.context.alphabet_without_quotes + BACKSLASH
+                # Read the alphabet from the config each time, because TokenEnforcer replaces it after construction
+                return self.root.config.alphabet.replace('"', '') + BACKSLASH
             if self.max_length is not None and len(self.parsed_string) >= self.max_length:
                 return '"'
             return self.root.config.alphabet + BACKSLASH
