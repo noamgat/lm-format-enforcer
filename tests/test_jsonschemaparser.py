@@ -894,3 +894,67 @@ def test_additional_properties_schema_object():
     _test_json_schema_parsing_with_string('{"a": 1, "b": 2}', schema, True)
     _test_json_schema_parsing_with_string('{"a": "string_value"}', schema, False)
 
+
+def test_prefix_items():
+    """Issue #111: each position is constrained by its prefixItems schema."""
+    schema = {
+        "type": "array",
+        "prefixItems": [{"const": "FIXED"}, {"type": "number"}, {"type": "string"}],
+        "minItems": 3,
+        "maxItems": 3,
+    }
+    _test_json_schema_parsing_with_string('["FIXED", 1.5, "hello"]', schema, True)
+    _test_json_schema_parsing_with_string('[12185635797, 56, "Hello"]', schema, False)
+    _test_json_schema_parsing_with_string('["hello", 13, "World"]', schema, False)
+    _test_json_schema_parsing_with_string('[1.14, 1.13, 1.12]', schema, False)
+
+
+def test_prefix_items_with_items_schema():
+    """The items schema constrains elements after the prefixItems positions."""
+    schema = {
+        "type": "array",
+        "prefixItems": [{"type": "string"}],
+        "items": {"type": "integer"},
+    }
+    _test_json_schema_parsing_with_string('["a", 1, 2]', schema, True)
+    _test_json_schema_parsing_with_string('["a", 1, "b"]', schema, False)
+    _test_json_schema_parsing_with_string('[]', schema, True)
+
+
+def test_prefix_items_with_items_false():
+    """'items': false forbids elements beyond the prefixItems positions."""
+    schema = {
+        "type": "array",
+        "prefixItems": [{"type": "string"}, {"type": "integer"}],
+        "items": False,
+    }
+    _test_json_schema_parsing_with_string('["a", 1]', schema, True)
+    _test_json_schema_parsing_with_string('["a"]', schema, True)
+    _test_json_schema_parsing_with_string('["a", 1, 2]', schema, False)
+
+
+def test_prefix_items_without_type():
+    """prefixItems applies even when the schema omits 'type'."""
+    schema = {"prefixItems": [{"type": "string"}, {"type": "integer"}]}
+    _test_json_schema_parsing_with_string('["a", 1]', schema, True)
+    _test_json_schema_parsing_with_string('[1, "a"]', schema, False)
+
+
+def test_legacy_tuple_items():
+    """Pre-2020-12 tuple validation: list-valued items plus additionalItems."""
+    schema = {
+        "type": "array",
+        "items": [{"type": "string"}, {"type": "integer"}],
+        "additionalItems": False,
+    }
+    _test_json_schema_parsing_with_string('["a", 1]', schema, True)
+    _test_json_schema_parsing_with_string('["a", "b"]', schema, False)
+    _test_json_schema_parsing_with_string('["a", 1, 2]', schema, False)
+    schema = {
+        "type": "array",
+        "items": [{"type": "string"}, {"type": "integer"}],
+        "additionalItems": {"type": "boolean"},
+    }
+    _test_json_schema_parsing_with_string('["a", 1, true]', schema, True)
+    _test_json_schema_parsing_with_string('["a", 1, 2]', schema, False)
+
