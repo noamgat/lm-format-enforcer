@@ -262,9 +262,31 @@ def get_parser(
         )
     elif value_schema.type == "number":
         return NumberParsingState(parsing_state, True)
-    elif value_schema.type == "array":
-        item_schema = value_schema.items or JsonSchemaParser.ANY_JSON_OBJECT_SCHEMA
-        return ListParsingState(parsing_state, item_schema, value_schema.minItems, value_schema.maxItems)
+    elif value_schema.type == "array" or (
+        value_schema.type is None and (value_schema.prefixItems is not None or value_schema.items is not None)
+    ):
+        prefix_item_schemas = value_schema.prefixItems
+        items = value_schema.items
+        if isinstance(items, list):
+            # Pre-2020-12 tuple validation: a list-valued "items" constrains
+            # each position, and "additionalItems" constrains the rest.
+            if prefix_item_schemas is None:
+                prefix_item_schemas = items
+            additional_items = value_schema.extras.get('additionalItems')
+            if isinstance(additional_items, dict):
+                items = JsonSchemaObject(**additional_items)
+            elif additional_items is False:
+                items = False
+            else:
+                items = None
+        item_schema = items if items is not None and items is not True else JsonSchemaParser.ANY_JSON_OBJECT_SCHEMA
+        return ListParsingState(
+            parsing_state,
+            item_schema,
+            value_schema.minItems,
+            value_schema.maxItems,
+            prefix_item_schemas=prefix_item_schemas,
+        )
     elif isinstance(value_schema.type, list):
         parsers = [get_parser(parsing_state, JsonSchemaObject(type=schema)) for schema in value_schema.type]
         return UnionParser(parsers)
@@ -631,33 +653,58 @@ class StringParsingState(PrimitiveParsingState):
 
 
 class ListParsingState(PrimitiveParsingState):
-    list_member_type: JsonSchemaObject
+    # Schema for items after the prefixItems positions, or False when the
+    # schema forbids any further items ("items": false).
+    list_member_type: Union[JsonSchemaObject, bool]
     seen_list_opener: bool = False
     seen_list_closer: bool = False
     num_items_seen: int = 0
+    num_items_started: int = 0
 
     def __init__(
         self,
         root: JsonSchemaParser,
-        list_member_type: JsonSchemaObject,
+        list_member_type: Union[JsonSchemaObject, bool],
         min_items: Optional[int],
         max_items: Optional[int],
+        prefix_item_schemas: Optional[List[JsonSchemaObject]] = None,
     ):
         super().__init__(root)
         self.list_member_type = list_member_type
+        self.prefix_item_schemas = prefix_item_schemas or []
         self.min_items = min_items
         self.max_items = max_items
+        if self.list_member_type is False:
+            # No items are allowed beyond the prefixItems positions.
+            prefix_length = len(self.prefix_item_schemas)
+            self.max_items = prefix_length if self.max_items is None else min(self.max_items, prefix_length)
         default_max = root.config.max_json_array_length
         if self.max_items is None and default_max > 0 and (min_items is None or min_items < default_max):
             self.max_items = default_max
 
     def _clone(self) -> PrimitiveParsingState:
-        new = ListParsingState(self.root, self.list_member_type, self.min_items, self.max_items)
+        new = ListParsingState(
+            self.root,
+            self.list_member_type,
+            self.min_items,
+            self.max_items,
+            prefix_item_schemas=self.prefix_item_schemas,
+        )
         new.parsed_string = self.parsed_string
         new.num_items_seen = self.num_items_seen
+        new.num_items_started = self.num_items_started
         new.seen_list_opener = self.seen_list_opener
         new.seen_list_closer = self.seen_list_closer
         return new
+
+    def _next_item_schema(self) -> JsonSchemaObject:
+        """Schema constraining the next item to be started."""
+        index = self.num_items_started
+        if index < len(self.prefix_item_schemas):
+            return self.prefix_item_schemas[index]
+        # list_member_type is only False once the prefix is exhausted, and
+        # max_items then prevents another item from starting.
+        return cast(JsonSchemaObject, self.list_member_type)
 
     def add_character(self, new_character: str) -> "ListParsingState":
         self = cast(ListParsingState, super().add_character(new_character))
@@ -668,7 +715,8 @@ class ListParsingState(PrimitiveParsingState):
                 # state on top of the stack instead of pushing an item parser,
                 # so only whitespace and the closing bracket remain allowed.
                 return self
-            item_parser = get_parser(self.root, self.list_member_type)
+            item_parser = get_parser(self.root, self._next_item_schema())
+            self.num_items_started += 1
             requires_items = self.min_items is not None and self.min_items > 0
             if requires_items:
                 parser_to_push = item_parser
@@ -690,9 +738,10 @@ class ListParsingState(PrimitiveParsingState):
                 self.root.context.active_parser.object_stack.append(
                     get_parser(
                         self.root,
-                        self.list_member_type,
+                        self._next_item_schema(),
                     )
                 )
+                self.num_items_started += 1
         return self
 
     def get_allowed_characters(self) -> str:
