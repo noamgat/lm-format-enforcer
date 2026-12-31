@@ -14,6 +14,31 @@ from .regexparser import RegexParser
 # No need to include the 'integer' option in the anyOf, as it is a subset of 'number'
 _ANY_JSON_SCHEMA_DICT = {'anyOf': [{'type': type} for type in json_schema_data_formats.keys() if type != 'integer']}
 
+_LEAP_YEAR_PATTERN = r"([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)"
+_DATE_PATTERN = (
+    r"([0-9]{4}-("
+    r"(0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])"
+    r"|(0[469]|11)-(0[1-9]|[12][0-9]|30)"
+    r"|02-(0[1-9]|1[0-9]|2[0-8])"
+    r")|" + _LEAP_YEAR_PATTERN + r"-02-29)"
+)
+_TIME_PATTERN = r"([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])"
+_IPV4_OCTET_PATTERN = r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+_EMAIL_ATOM_PATTERN = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~\-]+"
+_HOSTNAME_LABEL_PATTERN = r"[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?"
+
+# The string formats that are enforced. Other formats are treated as unconstrained strings.
+# Dates and times follow RFC 3339, as JSON Schema requires, so a time must have a UTC offset.
+_STRING_FORMAT_PATTERNS: Dict[str, str] = {
+    "date": _DATE_PATTERN,
+    "time": _TIME_PATTERN,
+    "date-time": _DATE_PATTERN + "T" + _TIME_PATTERN,
+    "ipv4": _IPV4_OCTET_PATTERN + r"(\." + _IPV4_OCTET_PATTERN + r"){3}",
+    "email": _EMAIL_ATOM_PATTERN + r"(\." + _EMAIL_ATOM_PATTERN + r")*@"
+             + _HOSTNAME_LABEL_PATTERN + r"(\." + _HOSTNAME_LABEL_PATTERN + r")+",
+    "uuid": r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+}
+
 class JsonSchemaParser(CharacterLevelParser):
     ANY_JSON_OBJECT_SCHEMA: JsonSchemaObject = JsonSchemaObject(**_ANY_JSON_SCHEMA_DICT)
     class _Context:
@@ -197,13 +222,17 @@ def get_parser(
                                   require_opening_quote=is_string, 
                                   require_closing_quote=is_string)
     if value_schema.type == "string":
+        pattern = value_schema.pattern
+        if not (pattern or value_schema.enum or value_schema.minLength or value_schema.maxLength):
+            # A pattern can't be combined with these constraints, so they take precedence over the format
+            pattern = _STRING_FORMAT_PATTERNS.get(value_schema.format)
         return StringParsingState(
             parsing_state,
             value_schema.enum,
             require_opening_quote=True,
             min_length=value_schema.minLength,
             max_length=value_schema.maxLength,
-            pattern=value_schema.pattern,
+            pattern=pattern,
         )
     if value_schema.oneOf:
         # We create a combined object schema for each option that includes the information from the parent

@@ -211,6 +211,7 @@ Therefore, to configure the heuristics of a single parser, instantiate a `Charac
 ## Known issues and limitations
 
 - LM Format Enforcer requires a python API to process the output logits of the language model. This means that until the APIs are extended, it can not be used with OpenAI ChatGPT and similar API based solutions.
+- For JSON Schema strings, the `date`, `time`, `date-time`, `ipv4`, `email` and `uuid` formats are enforced. Other formats are ignored. The format is also ignored if the string has a `pattern`, `enum`, `minLength` or `maxLength`. As JSON Schema requires, `time` and `date-time` values must have a UTC offset.
 - Regular expression syntax is not 100% supported. See [interegular](https://pypi.org/project/interegular/) for more details.
 - LM Format Enforcer Regex Parser can only generate characters that exist in the tokenizer vocabulary. This may be solved in a later version, see [the issue on GitHub](https://github.com/noamgat/lm-format-enforcer/issues/13).
 
