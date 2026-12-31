@@ -176,7 +176,9 @@ class JsonSchemaObject(BaseModel):
     ) -> Any:
         
         # LMFE addition: support "additionalProperties": bool option
-        if isinstance(values, bool):
+        # Non-dict values reach here when a union member (e.g. list-valued
+        # "items" for tuple validation) is tried against this model.
+        if not isinstance(values, dict):
             return values
         
         exclusive_maximum: Union[float, bool, None] = values.get('exclusiveMaximum')
@@ -205,6 +207,7 @@ class JsonSchemaObject(BaseModel):
         return value
 
     items: Union[List[JsonSchemaObject], JsonSchemaObject, bool, None] = None
+    prefixItems: Optional[List[JsonSchemaObject]] = None
     uniqueItems: Optional[bool] = None
     type: Union[str, List[str], None] = None
     format: Optional[str] = None
@@ -280,6 +283,9 @@ class JsonSchemaObject(BaseModel):
     @field_validator('items', mode='before')
     def validate_items(cls, values: Any) -> Any:
         # this condition expects empty dict
+        # Keep False: "items": false forbids items beyond prefixItems.
+        if values is False:
+            return values
         return values or None
 
     @cached_property
