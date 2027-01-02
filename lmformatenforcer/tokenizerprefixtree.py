@@ -42,7 +42,7 @@ class JsonFreetextTokenCache:
             start_index = self.first_index_geq_than_length[min_length] if min_length > 0 else 0
             if max_length == 0:
                 end_index = 0
-            elif max_length + 1 < len(self.first_index_geq_than_length):
+            elif max_length > 0 and max_length + 1 < len(self.first_index_geq_than_length):
                 end_index = self.first_index_geq_than_length[max_length + 1]
             else:
                 end_index = len(self.tokens)
